@@ -1,0 +1,19 @@
+// Reported NemesIIS domains, URLs and IPs in command lines
+// // IOCs as published by Field Effect and Huntress on 10 Dec 2026. Lists change daily; refresh before running.
+// Data sources: Elastic Defend, Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-m365_defender.event-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.category == "process"
+  AND (event.type == "start" OR data_stream.dataset == "m365_defender.event")
+| EVAL cl = TO_LOWER(process.command_line)
+| WHERE cl LIKE "*888317.xyz*" OR cl LIKE "*f1push-eino.workers.dev*" OR cl LIKE "*45-39-198-18.sslip.io*"
+     OR cl LIKE "*moneroocean*" OR cl LIKE "*kaquanhao.oss-cn-hongkong*" OR cl LIKE "*filebin.net*"
+     OR cl LIKE "*179.43.175.22*" OR cl LIKE "*149.104.111.71*" OR cl LIKE "*45.248.9.172*"
+     OR cl LIKE "*45.86.68.64*" OR cl LIKE "*129.226.91.205*" OR cl LIKE "*38.102.85.181*"
+     OR cl LIKE "*45.39.198.18*" OR cl LIKE "*132.243.175.158*"
+     OR cl LIKE "*/wstunnel*" OR cl LIKE "*/poolgate*"
+| KEEP @timestamp, data_stream.dataset, host.name, user.domain, user.name,
+       process.parent.name, process.name, process.command_line
+| SORT @timestamp DESC

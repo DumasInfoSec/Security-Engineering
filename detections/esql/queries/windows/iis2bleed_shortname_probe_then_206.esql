@@ -1,0 +1,26 @@
+// IIS2Bleed: 8.3 short-name 404 probe followed by 206 from the same client
+// Primary published signal for CVE-2026-145705. Groups by client, host, site and day; keeps clients whose
+// first short-name probe precedes their last 206. Behind a CDN or proxy, group by the X-Forwarded-For field.
+// Data sources: IIS access logs
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-iis.access-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+| EVAL p = TO_LOWER(url.path)
+| EVAL is_short_404 = http.response.status_code == 404 AND p RLIKE """.*\~[0-9].*""",
+       is_webcon    = p RLIKE """.*web\~[0-9]\.con.*""",
+       is_206       = http.response.status_code == 206
+| WHERE is_short_404 OR is_webcon OR is_206
+| EVAL probe_ts     = CASE(is_short_404 OR is_webcon, @timestamp),
+       webcon_hit   = CASE(is_webcon, 1),
+       partial_ts   = CASE(is_206, @timestamp),
+       partial_path = CASE(is_206, p)
+| STATS shortname_probes = COUNT(probe_ts),
+        webcon_probes    = COUNT(webcon_hit),
+        partial_206s     = COUNT(partial_ts),
+        first_probe      = MIN(probe_ts),
+        last_206         = MAX(partial_ts),
+        paths_206        = VALUES(partial_path)
+  BY source.ip, host.name, iis.access.site_name, day = BUCKET(@timestamp, 1 day)
+| WHERE shortname_probes > 0 AND partial_206s > 0 AND first_probe < last_206
+| SORT webcon_probes DESC, partial_206s DESC

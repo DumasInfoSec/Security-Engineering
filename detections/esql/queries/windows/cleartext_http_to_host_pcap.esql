@@ -1,0 +1,12 @@
+// Cleartext HTTP to a server from packet capture
+// Port 80 or pre-TLS traffic only. Useful when a site serves plain HTTP, the sensor sits behind
+// TLS offload, or to cross-check IIS logging.
+// Data sources: Network Packet Capture (network_traffic.http)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-network_traffic.http-*
+| WHERE @timestamp >= ?_tstart AND @timestamp <= ?_tend
+  AND destination.ip == TO_IP("<SERVER_IP>")   // EDIT
+| KEEP @timestamp, source.ip, destination.port, http.request.method, url.path, url.query,
+       http.response.status_code, http.request.bytes, user_agent.original
+| SORT @timestamp ASC

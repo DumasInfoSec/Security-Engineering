@@ -1,0 +1,14 @@
+// IIS2Bleed exposure: servers negotiating HTTP/2
+// IIS2Bleed needs HTTP/2 or HTTP/3. The TLS handshake shows which servers agree to h2.
+// If tls.next_protocol is empty in your integration version, use the ALPN field under tls.detailed.server_hello.
+// Data sources: Network Packet Capture (tls)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-network_traffic.tls-*
+| WHERE @timestamp >= NOW() - 7 days
+  AND tls.established == true
+  AND TO_LOWER(tls.next_protocol) == "h2"
+| STATS h2_handshakes = COUNT(*), clients = COUNT_DISTINCT(source.ip),
+        first = MIN(@timestamp), last = MAX(@timestamp)
+  BY destination.ip, destination.port
+| SORT clients DESC

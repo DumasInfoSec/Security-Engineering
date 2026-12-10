@@ -1,0 +1,14 @@
+// Changes to HTTP.sys HTTP/2 and HTTP/3 settings
+// Anyone turning HTTP/2 or HTTP/3 on or off under HTTP\Parameters: your mitigation rollout, or someone re-enabling it.
+// Data sources: Elastic Defend (registry)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.registry-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.action == "modification"
+| EVAL rp = TO_LOWER(registry.path), rv = TO_LOWER(registry.value)
+| WHERE rp LIKE "*services*http*parameters*"
+  AND (rv LIKE "enablehttp2*" OR rv LIKE "enablehttp3*" OR rv == "enablealtsvc")
+| KEEP @timestamp, host.name, registry.path, registry.data.strings,
+       process.name, process.command_line, user.name
+| SORT @timestamp DESC

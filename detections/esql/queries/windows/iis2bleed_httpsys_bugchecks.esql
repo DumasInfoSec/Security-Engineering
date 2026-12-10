@@ -1,0 +1,11 @@
+// Repeated 0x3B bugchecks (failed IIS2Bleed attempts)
+// Failed small-range attempts can crash HTTP.sys with bugcheck 0x3B. A hunting lead, not proof of exploitation.
+// Data sources: System integration (Windows System log)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-system.system-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.code == "1001"
+  AND TO_LOWER(message) LIKE "*0x0000003b*"
+| STATS bugchecks = COUNT(*), first = MIN(@timestamp), last = MAX(@timestamp) BY host.name
+| SORT bugchecks DESC

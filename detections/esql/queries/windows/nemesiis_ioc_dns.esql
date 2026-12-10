@@ -1,0 +1,17 @@
+// DNS lookups of reported NemesIIS domains
+// // IOCs as published by Field Effect and Huntress on 10 Dec 2026. Lists change daily; refresh before running.
+// Defend DNS events carry the requesting process; packet-capture DNS shows the client by source.ip.
+// Data sources: Elastic Defend (network), Network Packet Capture (dns)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.network-*, logs-network_traffic.dns-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND dns.question.name IS NOT NULL
+| EVAL qn = TO_LOWER(dns.question.name)
+| WHERE qn LIKE "*888317.xyz" OR qn LIKE "*f1push-eino.workers.dev" OR qn == "c05.45-39-198-18.sslip.io"
+     OR qn LIKE "*moneroocean.stream" OR qn == "kaquanhao.oss-cn-hongkong.aliyuncs.com"
+     OR qn LIKE "*filebin.net" OR qn == "179.43.175.22.nip.io"
+| STATS lookups = COUNT(*), first = MIN(@timestamp), last = MAX(@timestamp),
+        procs = VALUES(process.name), sensors = VALUES(data_stream.dataset)
+  BY host.name, source.ip, qn
+| SORT first ASC

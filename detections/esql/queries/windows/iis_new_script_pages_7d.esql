@@ -1,0 +1,19 @@
+// Script pages first requested in the last 7 days
+// Finds script pages on a host whose first request in a 30-day window falls in the last 7 days,
+// which is how a newly dropped web shell usually shows up.
+// Data sources: IIS access logs
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-iis.access-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND host.name == "<HOSTNAME>"            // EDIT
+| EVAL path = TO_LOWER(url.path)
+| WHERE path RLIKE """.*\.(aspx|ashx|asmx|asp|cshtml|svc)"""
+| STATS requests   = COUNT(*),
+        posts      = COUNT(CASE(http.request.method == "POST", 1, null)),
+        client_ips = COUNT_DISTINCT(source.ip),
+        first_seen = MIN(@timestamp),
+        last_seen  = MAX(@timestamp)
+  BY path
+| WHERE first_seen >= NOW() - 7 days
+| SORT first_seen DESC

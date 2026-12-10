@@ -1,0 +1,20 @@
+// First VB compile per app pool
+// NemesIIS payloads are VB and w3wp.exe starts vbc.exe twice per compile. A pool that never compiled
+// VB before 8 Dec 2026 is a strong lead; compilation alone is low confidence.
+// Data sources: Elastic Defend, Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-m365_defender.event-*
+| WHERE @timestamp >= NOW() - 60 days
+  AND event.category == "process"
+  AND (event.type == "start" OR data_stream.dataset == "m365_defender.event")
+  AND TO_LOWER(process.parent.name) == "w3wp.exe"
+  AND TO_LOWER(process.name) == "vbc.exe"
+| GROK process.parent.command_line "-ap \"%{DATA:app_pool}\""
+| STATS compiles = COUNT(*),
+        first_seen = MIN(@timestamp),
+        last_seen  = MAX(@timestamp),
+        since_dec8 = COUNT(CASE(@timestamp >= TO_DATETIME("2026-12-08T00:00:00Z"), 1, null))
+  BY host.name, app_pool
+| EVAL new_since_dec8 = first_seen >= TO_DATETIME("2026-12-08T00:00:00Z")
+| SORT new_since_dec8 DESC, since_dec8 DESC

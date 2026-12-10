@@ -1,0 +1,31 @@
+// NemesIIS persistence, tampering and dropped payloads
+// WinComponent / WinUpdate / WinWatchdog persistence, the Zoom + WINMM.dll side-load, and reported
+// payload names. All users, since payloads may run as SYSTEM after GodPotato.
+// "*temp*gp.exe" and "*install.ps1" can match legitimate software; tighten if noisy.
+// Data sources: Elastic Defend (process/file), Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-endpoint.events.file-*, logs-m365_defender.event-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.category IN ("process", "file")
+| EVAL cl   = TO_LOWER(COALESCE(process.command_line, "")),
+       exe  = TO_LOWER(COALESCE(process.executable, "")),
+       fp   = TO_LOWER(COALESCE(file.path, ""))
+| EVAL indicator = CASE(
+    cl LIKE "*wincomponent*" OR cl LIKE "*winwatchdog*" OR fp LIKE "*wincomponent.lnk*", "wincomponent_persistence",
+    cl LIKE "*schtasks*/create*" AND cl LIKE "*winupdate*", "winupdate_task",
+    cl LIKE "*avkiller*" OR fp LIKE "*avkiller*" OR fp LIKE "*config_oegzvp.tmp*", "av_killer_sideload",
+    fp LIKE "*programdata*winsvc.exe" OR exe LIKE "*programdata*winsvc.exe", "winsvc_dropper",
+    (exe LIKE "*windows*temp*svchost.exe" OR fp LIKE "*windows*temp*svchost.exe")
+      OR cl LIKE "*svchost.exe*--bypass*" OR cl LIKE "*svchost.exe*--nosb*", "fake_svchost_relay",
+    exe LIKE "*nm-helper.exe" OR fp LIKE "*nm-helper.exe" OR cl LIKE "*moneroocean*", "xmrig",
+    exe LIKE "*temp*gp.exe" OR fp LIKE "*temp*gp.exe" OR cl LIKE "*godpotato*", "godpotato",
+    exe LIKE "*aghelper_x64.exe" OR fp LIKE "*aghelper_x64.exe", "aghelper",
+    fp LIKE "*windows*temp*p.ps1" OR fp LIKE "*windows*temp*svc.exe" OR fp LIKE "*install.ps1"
+      OR fp LIKE "*iis2.exe" OR fp LIKE "*finalnimagent*" OR fp LIKE "*temp*hdbnljaf*", "known_drop_name",
+    cl LIKE "*invoke-conptyshell*", "conpty_reverse_shell",
+    null)
+| WHERE indicator IS NOT NULL
+| KEEP @timestamp, data_stream.dataset, host.name, event.category, event.action, indicator,
+       user.domain, user.name, process.parent.name, process.name, process.command_line, file.path
+| SORT @timestamp DESC

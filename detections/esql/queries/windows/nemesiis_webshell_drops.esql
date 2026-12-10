@@ -1,0 +1,23 @@
+// Web shell and staging files written by IIS
+// Script pages and configs written into web roots, plus reported staging files. The reported shell is
+// w<8 hex>.aspx in a web root taking a Base64 command in parameter "p". Preserve before deleting.
+// Data sources: Elastic Defend (file), Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.file-*, logs-m365_defender.event-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.category == "file"
+  AND event.action != "deletion"
+  AND (TO_LOWER(process.name) IN ("w3wp.exe", "cmd.exe", "powershell.exe", "certutil.exe")
+       OR TO_UPPER(user.domain) == "IIS APPPOOL")
+| EVAL fp = TO_LOWER(file.path), fn = TO_LOWER(file.name)
+| EVAL finding = CASE(
+    fn RLIKE """w[0-9a-f]{8}\.aspx""", "reported_webshell_name",
+    fn IN ("s.b64", "zz_probe.txt"), "staging_file",
+    fn RLIKE """.*\.(aspx|ashx|asmx|asp|cshtml|config)""" AND fp LIKE "*inetpub*", "script_or_config_in_webroot",
+    fn RLIKE """.*\.(exe|dll|ps1|bat|cmd|vbs)""" AND fp LIKE "*inetpub*", "binary_in_webroot",
+    null)
+| WHERE finding IS NOT NULL
+| KEEP @timestamp, data_stream.dataset, host.name, finding, event.action, file.path,
+       process.name, process.command_line, user.name
+| SORT @timestamp DESC

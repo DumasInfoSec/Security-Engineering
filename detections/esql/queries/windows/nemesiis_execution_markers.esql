@@ -1,0 +1,29 @@
+// NemesIIS execution markers and loader artifacts
+// A hit means code executed. Covers PoC markers, loader output files, the set /a canary, the
+// writable-directory probe, encoded PowerShell, download cradles and certutil abuse under an app pool identity.
+// Data sources: Elastic Defend, Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-m365_defender.event-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.category == "process"
+  AND (event.type == "start" OR data_stream.dataset == "m365_defender.event")
+  AND (TO_UPPER(user.domain) == "IIS APPPOOL" OR TO_LOWER(process.parent.name) == "w3wp.exe")
+| EVAL cl = TO_LOWER(process.command_line)
+| EVAL marker = CASE(
+    cl LIKE "*nemesiis*" OR cl LIKE "*endnmss*" OR cl LIKE "*__nem_*", "poc_marker",
+    cl RLIKE """.*o_[a-z0-9]{6}\.txt.*""" OR cl RLIKE """.*kb[0-9]+\.tmp.*"""
+      OR cl RLIKE """.*nmx_[0-9a-f]{8}\.txt.*""", "loader_output",
+    cl RLIKE """.*set /a [0-9]+ ?[-+] ?[0-9]+.*""", "math_canary",
+    cl LIKE "*zz_probe.txt*", "writable_dir_probe",
+    cl LIKE "*artex-p5-*" OR cl LIKE "*:b@@*" OR cl LIKE "*:e@@*", "tooling_marker",
+    cl LIKE "*set /p=*", "chunked_upload",
+    cl LIKE "*-encodedcommand*" OR cl RLIKE """.* -e(nc?)? [a-z0-9+/=]{20,}.*""", "encoded_powershell",
+    cl LIKE "*iex*" OR cl LIKE "*irm *" OR cl LIKE "*downloadstring*"
+      OR cl LIKE "*invoke-webrequest*" OR cl LIKE "*net.webclient*", "ps_download_cradle",
+    cl LIKE "*certutil*" AND (cl LIKE "*-urlcache*" OR cl LIKE "*-decode*"), "certutil_abuse",
+    null)
+| WHERE marker IS NOT NULL
+| KEEP @timestamp, data_stream.dataset, host.name, user.domain, user.name, marker,
+       process.parent.name, process.name, process.command_line, process.parent.command_line
+| SORT @timestamp DESC
