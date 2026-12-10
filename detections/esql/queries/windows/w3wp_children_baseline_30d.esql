@@ -1,0 +1,20 @@
+// 30-day baseline of one app pool's child processes
+// Stacks every child of the app pool's w3wp.exe over 30 days, rarest first.
+// A child first seen near the alert is the one to chase; a daily, multi-host command line is an exception candidate.
+// Data sources: Elastic Defend, Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-m365_defender.event-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND event.category == "process"
+  AND (event.type == "start" OR data_stream.dataset == "m365_defender.event")
+  AND TO_LOWER(process.parent.name) == "w3wp.exe"
+  AND TO_LOWER(process.parent.command_line) LIKE "*<app_pool>*"   // EDIT: app pool name, lowercase
+| STATS executions = COUNT(*),
+        hosts      = COUNT_DISTINCT(host.name),
+        sensors    = VALUES(data_stream.dataset),
+        first_seen = MIN(@timestamp),
+        last_seen  = MAX(@timestamp)
+  BY process.name, process.command_line
+| SORT executions ASC, first_seen DESC
+| LIMIT 200

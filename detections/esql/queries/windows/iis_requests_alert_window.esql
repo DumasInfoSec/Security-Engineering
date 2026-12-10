@@ -1,0 +1,12 @@
+// IIS requests to a host in the alert window
+// Lists requests in the time-picker window. Look for a small POST to a script page right before a child process started.
+// Data sources: IIS access logs
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-iis.access-*
+| WHERE @timestamp >= ?_tstart AND @timestamp <= ?_tend
+  AND host.name == "<HOSTNAME>"            // EDIT
+| KEEP @timestamp, source.ip, http.request.method, url.path, url.query,
+       http.response.status_code, http.request.body.bytes,
+       user_agent.original, iis.access.site_name
+| SORT @timestamp ASC

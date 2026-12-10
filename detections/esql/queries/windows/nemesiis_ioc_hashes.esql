@@ -1,0 +1,17 @@
+// Reported NemesIIS SHA-256 hashes
+// // IOCs as published by Field Effect and Huntress on 10 Dec 2026. Lists change daily; refresh before running.
+// The signed Zoom binary from the side-load is omitted on purpose: legitimate on its own; look for it with WINMM.dll in a temp folder.
+// Data sources: Elastic Defend (process/file), Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-endpoint.events.file-*, logs-m365_defender.event-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+| EVAL h = TO_LOWER(COALESCE(process.hash.sha256, file.hash.sha256))
+| WHERE h IN ("92e0ef107b8f1091b57d552075417d246cb2ece5abef48c85da58d63c4bb7bbd",
+              "f004643fe2538eae4051661e0a567498d46c81c934bf0e0a8ea2ed454e39cc41",
+              "848b00a1917641c94c516f7df6f76cd15430067227fdcb8dbefb75645c8f2259",
+              "64e12790ce9c2034a88f5ab07bbce5ff7f44a0709e06b908a52df239b0ab8cdb",
+              "a976f0d51770b827dc18a34203d5553d09c95834183e8a614b648ce5f8963e01")
+| KEEP @timestamp, data_stream.dataset, host.name, event.category, event.action, h,
+       process.name, file.path
+| SORT @timestamp DESC

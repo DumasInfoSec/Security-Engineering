@@ -1,0 +1,17 @@
+// Child processes of one IIS app pool in the alert window
+// Lists every child of the named app pool's w3wp.exe in the Kibana time-picker window.
+// Anything other than csc.exe, vbc.exe or conhost.exe deserves a closer look.
+// Data sources: Elastic Defend, Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-m365_defender.event-*
+| WHERE @timestamp >= ?_tstart AND @timestamp <= ?_tend
+  AND event.category == "process"
+  AND (event.type == "start" OR data_stream.dataset == "m365_defender.event")
+  AND TO_LOWER(process.parent.name) == "w3wp.exe"
+  AND TO_LOWER(process.parent.command_line) LIKE "*<app_pool>*"   // EDIT: app pool name, lowercase
+  // AND host.name == "<HOSTNAME>"   // EDIT: uncomment to pin to the alerting host
+| KEEP @timestamp, data_stream.dataset, host.name, user.domain, user.name,
+       process.name, process.executable, process.command_line,
+       process.pid, process.parent.pid
+| SORT @timestamp ASC

@@ -1,0 +1,20 @@
+// IIS2Bleed: short-name recon across all sites
+// Every client requesting tilde short names, any status, ranked by web~N.con hits then hosts touched.
+// Pen tests and short-name scanners appear here; confirm with the probe-then-206 query.
+// Data sources: IIS access logs
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-iis.access-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+| EVAL p = TO_LOWER(url.path)
+| WHERE p RLIKE """.*\~[0-9].*"""
+| EVAL webcon_hit = CASE(p RLIKE """.*web\~[0-9]\.con.*""", 1)
+| STATS requests      = COUNT(*),
+        webcon_probes = COUNT(webcon_hit),
+        hosts         = COUNT_DISTINCT(host.name),
+        statuses      = VALUES(http.response.status_code),
+        sample_paths  = VALUES(p),
+        first = MIN(@timestamp), last = MAX(@timestamp)
+  BY source.ip
+| SORT webcon_probes DESC, hosts DESC, requests DESC
+| LIMIT 200

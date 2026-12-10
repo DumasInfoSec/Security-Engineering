@@ -1,0 +1,19 @@
+// IIS2Bleed: partial-content (206) bursts on small static files
+// The leak needs multi-range requests against small cached static files. Media and installer extensions
+// are excluded. The reversed Content-Range part is only visible in proxy/WAF logs that record response headers.
+// Data sources: IIS access logs
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-iis.access-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND http.response.status_code == 206
+| EVAL p = TO_LOWER(url.path)
+| WHERE NOT p RLIKE """.*\.(mp4|mp3|m4a|webm|mov|avi|wav|pdf|zip|7z|iso|msi|msu|exe|cab|vhdx?|wim|apk)"""
+| STATS partials     = COUNT(*),
+        files        = COUNT_DISTINCT(p),
+        sample_files = VALUES(p),
+        max_bytes    = MAX(http.response.body.bytes),
+        first = MIN(@timestamp), last = MAX(@timestamp)
+  BY source.ip, host.name, user_agent.original
+| WHERE partials >= 3
+| SORT partials DESC

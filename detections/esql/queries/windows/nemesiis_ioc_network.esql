@@ -1,0 +1,17 @@
+// Connections to reported NemesIIS infrastructure
+// // IOCs as published by Field Effect and Huntress on 10 Dec 2026. Lists change daily; refresh before running.
+// For flow rows, host.name is the packet-capture sensor; use source.ip to identify the internal server.
+// Data sources: Elastic Defend (network), Defender XDR, Network Packet Capture (flow)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.network-*, logs-m365_defender.event-*, logs-network_traffic.flow-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND destination.ip IS NOT NULL
+| EVAL dip = TO_STRING(destination.ip)
+| WHERE dip IN ("149.104.111.71", "45.248.9.172", "45.86.68.64", "179.43.175.22",
+                "129.226.91.205", "38.102.85.181", "45.39.198.18", "132.243.175.158")
+| STATS connections = COUNT(*), first = MIN(@timestamp), last = MAX(@timestamp),
+        ports = VALUES(destination.port), procs = VALUES(process.name),
+        sensors = VALUES(data_stream.dataset)
+  BY host.name, source.ip, dip
+| SORT first ASC

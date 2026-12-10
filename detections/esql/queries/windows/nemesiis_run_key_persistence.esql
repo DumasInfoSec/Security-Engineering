@@ -1,0 +1,18 @@
+// Run-key persistence (WinComponent, or any Run write by an app pool)
+// WinComponent Run value under HKCU/HKLM, plus any Run/RunOnce write by an app pool identity or w3wp.exe.
+// Data sources: Elastic Defend (registry)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.registry-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.action == "modification"
+| EVAL rp = TO_LOWER(registry.path)
+| WHERE rp LIKE "*currentversion*run*"
+| EVAL finding = CASE(
+    TO_LOWER(registry.value) == "wincomponent", "wincomponent_run_value",
+    TO_UPPER(user.domain) == "IIS APPPOOL" OR TO_LOWER(process.name) == "w3wp.exe", "run_key_write_by_app_pool",
+    null)
+| WHERE finding IS NOT NULL
+| KEEP @timestamp, host.name, finding, registry.path, registry.data.strings,
+       process.name, process.executable, user.domain, user.name
+| SORT @timestamp DESC

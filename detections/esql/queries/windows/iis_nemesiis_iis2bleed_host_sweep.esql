@@ -1,0 +1,101 @@
+// Host sweep: NemesIIS and IIS2Bleed indicators
+// Takes a list of host names and returns one row per host and indicator, ranked
+// 1-critical to 4-context. Searches IIS, Elastic Defend and Defender XDR data.
+// Enter short host names in lowercase; the domain suffix is stripped before matching.
+// Each event is labelled with its first (most severe) matching indicator only.
+// Data sources: IIS access logs, Elastic Defend (process/file/network/registry), Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-iis.access-*,
+     logs-endpoint.events.process-*, logs-endpoint.events.file-*,
+     logs-endpoint.events.network-*, logs-endpoint.events.registry-*,
+     logs-m365_defender.event-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+| EVAL host_short = TO_LOWER(MV_FIRST(SPLIT(host.name, ".")))
+| WHERE host_short IN ("web01", "web02", "web03")          // EDIT: your hosts, short and lowercase
+| WHERE NOT (data_stream.dataset == "endpoint.events.process" AND event.action == "end")
+| EVAL p   = TO_LOWER(url.path),             q   = TO_LOWER(url.query),
+       cl  = TO_LOWER(process.command_line), pn  = TO_LOWER(process.name),
+       ppn = TO_LOWER(process.parent.name),  fp  = TO_LOWER(file.path),
+       fn  = TO_LOWER(file.name),            rp  = TO_LOWER(registry.path),
+       rv  = TO_LOWER(registry.value),       qn  = TO_LOWER(dns.question.name),
+       dip = TO_STRING(destination.ip),
+       hsh = TO_LOWER(COALESCE(process.hash.sha256, file.hash.sha256))
+| EVAL iis_ctx    = TO_UPPER(user.domain) == "IIS APPPOOL" OR ppn == "w3wp.exe",
+       iis_writer = TO_UPPER(user.domain) == "IIS APPPOOL" OR pn == "w3wp.exe"
+| EVAL indicator = CASE(
+    // ---- known-bad indicators (NemesIIS campaigns) ----
+    hsh IN ("92e0ef107b8f1091b57d552075417d246cb2ece5abef48c85da58d63c4bb7bbd",
+            "f004643fe2538eae4051661e0a567498d46c81c934bf0e0a8ea2ed454e39cc41",
+            "848b00a1917641c94c516f7df6f76cd15430067227fdcb8dbefb75645c8f2259",
+            "64e12790ce9c2034a88f5ab07bbce5ff7f44a0709e06b908a52df239b0ab8cdb",
+            "a976f0d51770b827dc18a34203d5553d09c95834183e8a614b648ce5f8963e01"), "ioc_hash",
+    dip IN ("149.104.111.71", "45.248.9.172", "45.86.68.64", "179.43.175.22",
+            "129.226.91.205", "38.102.85.181", "45.39.198.18", "132.243.175.158"), "ioc_ip",
+    qn LIKE "*888317.xyz" OR qn LIKE "*f1push-eino.workers.dev" OR qn == "c05.45-39-198-18.sslip.io"
+      OR qn LIKE "*moneroocean.stream" OR qn == "kaquanhao.oss-cn-hongkong.aliyuncs.com"
+      OR qn LIKE "*filebin.net" OR qn == "179.43.175.22.nip.io", "ioc_domain",
+    // ---- NemesIIS execution and post-exploitation ----
+    cl LIKE "*nemesiis*" OR cl LIKE "*endnmss*" OR cl LIKE "*__nem_*", "nem_poc_marker",
+    iis_ctx AND (cl LIKE "*autogenkeys*" OR (cl LIKE "*findstr*" AND cl LIKE "*machinekey*")), "nem_machinekey_theft",
+    cl LIKE "*wincomponent*" OR cl LIKE "*winwatchdog*" OR (cl LIKE "*schtasks*/create*" AND cl LIKE "*winupdate*")
+      OR fp LIKE "*wincomponent.lnk" OR rv == "wincomponent", "nem_persistence",
+    fp LIKE "*programdata*winsvc.exe" OR fp LIKE "*windows*temp*svchost.exe" OR cl LIKE "*svchost.exe*--bypass*"
+      OR fn IN ("nm-helper.exe", "aghelper_x64.exe", "config_oegzvp.tmp", "iis2.exe")
+      OR fp LIKE "*avkiller*" OR cl LIKE "*godpotato*", "nem_payload_drop",
+    event.category == "file" AND (fn RLIKE """w[0-9a-f]{8}\.aspx""" OR fn IN ("s.b64", "zz_probe.txt")), "nem_webshell_staging",
+    event.category == "file" AND iis_writer AND fp LIKE "*inetpub*"
+      AND fn RLIKE """.*\.(aspx|ashx|asmx|asp|cshtml|config)""", "webshell_candidate",
+    iis_ctx AND (cl RLIKE """.*o_[a-z0-9]{6}\.txt.*""" OR cl RLIKE """.*\\temp\\kb[0-9]+\.tmp.*"""
+      OR cl RLIKE """.*nmx_[0-9a-f]{8}\.txt.*"""), "nem_loader_output",
+    iis_ctx AND cl RLIKE """.*set /a [0-9]+ ?[-+] ?[0-9]+.*""", "nem_math_canary",
+    iis_ctx AND (cl LIKE "*-encodedcommand*" OR cl LIKE "*downloadstring*" OR cl LIKE "*invoke-webrequest*"
+      OR cl LIKE "*net.webclient*" OR cl LIKE "*irm *"), "nem_ps_cradle",
+    iis_ctx AND cl LIKE "*certutil*" AND (cl LIKE "*-urlcache*" OR cl LIKE "*-decode*"), "nem_certutil",
+    iis_ctx AND cl LIKE "*findstr*" AND (cl LIKE "*password*" OR cl LIKE "*connectionstring*"
+      OR cl LIKE "*aws_access_key_id*" OR cl LIKE "*database_url*"), "nem_secret_sweep",
+    // ---- NemesIIS exploit requests (IIS logs) ----
+    p RLIKE """/:(”|\?|%e2%80%9d),1\).*""", "nem_request_prefix",
+    p LIKE "*winsxs*" AND p LIKE "*aspnet_webadmin*", "nem_request_carrier",
+    p LIKE "*shared+sub+new*" OR p LIKE "*httpcontext.current.response*" OR p LIKE "*#const+p=1*", "nem_request_vb_injection",
+    p RLIKE """.*o_[a-z0-9]{6}\.txt.*""" OR q RLIKE """.*o_[a-z0-9]{6}\.txt.*""", "nem_output_readback",
+    // ---- IIS2Bleed (IIS logs and Defend registry) ----
+    p RLIKE """.*web\~[0-9]\.con.*""", "bleed_webcon_probe",
+    http.response.status_code == 404 AND p RLIKE """.*\~[0-9].*""", "bleed_shortname_404",
+    rp LIKE "*services*http*parameters*" AND (rv LIKE "enablehttp*" OR rv == "enablealtsvc"), "bleed_http_protocol_setting_change",
+    // ---- post-exploitation common to both ----
+    ppn == "w3wp.exe" AND pn IN ("cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "hostname.exe",
+      "ipconfig.exe", "net.exe", "net1.exe", "certutil.exe", "tasklist.exe", "netstat.exe", "route.exe",
+      "nltest.exe", "curl.exe", "findstr.exe", "reg.exe", "netsh.exe", "schtasks.exe", "rundll32.exe",
+      "mshta.exe", "arp.exe", "systeminfo.exe"), "w3wp_shell_or_recon_child",
+    ppn == "w3wp.exe" AND pn == "vbc.exe", "w3wp_vb_compile",
+    pn == "w3wp.exe" AND event.category == "network"
+      AND NOT CIDR_MATCH(destination.ip, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+                         "::1/128", "fe80::/10", "fc00::/7"), "w3wp_public_egress",
+    http.response.status_code == 206
+      AND NOT p RLIKE """.*\.(mp4|mp3|m4a|webm|mov|avi|wav|pdf|zip|7z|iso|msi|msu|exe|cab|vhdx?|wim|apk)""",
+      "bleed_partial_content",
+    null)
+| WHERE indicator IS NOT NULL
+| EVAL severity = CASE(
+         indicator IN ("ioc_hash", "ioc_ip", "ioc_domain", "nem_poc_marker", "nem_machinekey_theft",
+                       "nem_persistence", "nem_payload_drop", "nem_webshell_staging"), "1-critical",
+         indicator IN ("webshell_candidate", "nem_loader_output", "nem_math_canary", "nem_ps_cradle",
+                       "nem_certutil", "nem_secret_sweep", "nem_request_prefix", "nem_request_carrier",
+                       "nem_request_vb_injection", "nem_output_readback", "bleed_webcon_probe"), "2-high",
+         indicator IN ("bleed_shortname_404", "w3wp_shell_or_recon_child",
+                       "bleed_http_protocol_setting_change"), "3-medium",
+         "4-context"),
+       vuln = CASE(indicator LIKE "nem_*" OR indicator LIKE "ioc_*", "NemesIIS",
+                   indicator LIKE "bleed_*", "IIS2Bleed",
+                   "Either (post-exploitation)"),
+       detail = COALESCE(process.command_line, file.path, registry.path, dns.question.name, url.path, dip)
+| STATS events     = COUNT(*),
+        first_seen = MIN(@timestamp),
+        last_seen  = MAX(@timestamp),
+        sources    = VALUES(data_stream.dataset),
+        clients    = VALUES(source.ip),
+        samples    = VALUES(detail)
+  BY host_short, severity, vuln, indicator
+| EVAL samples = MV_SLICE(samples, 0, 4), clients = MV_SLICE(clients, 0, 9)
+| SORT host_short ASC, severity ASC, first_seen ASC

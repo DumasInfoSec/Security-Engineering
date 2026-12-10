@@ -1,0 +1,16 @@
+// Identity that w3wp.exe children ran as
+// Children of an app pool should run as IIS APPPOOL\<pool>. Rows marked "review" ran as
+// SYSTEM, NETWORK SERVICE or a domain account: a misconfigured pool identity or privilege escalation.
+// Data sources: Elastic Defend, Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-m365_defender.event-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND event.category == "process"
+  AND (event.type == "start" OR data_stream.dataset == "m365_defender.event")
+  AND TO_LOWER(process.parent.name) == "w3wp.exe"
+| GROK process.parent.command_line "-ap \"%{DATA:app_pool}\""
+| EVAL identity_check = CASE(TO_UPPER(user.domain) == "IIS APPPOOL", "expected", "review")
+| STATS executions = COUNT(*), last_seen = MAX(@timestamp), sensors = VALUES(data_stream.dataset)
+  BY app_pool, identity_check, user.domain, user.name, process.name
+| SORT identity_check DESC, executions ASC

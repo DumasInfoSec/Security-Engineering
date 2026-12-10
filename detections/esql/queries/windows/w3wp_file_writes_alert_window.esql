@@ -1,0 +1,17 @@
+// Script, config and executable files written by w3wp.exe
+// Writes into the web root or Temporary ASP.NET Files that line up with child processes or
+// suspicious requests are strong web shell signals. process.* is the writing process.
+// Data sources: Elastic Defend (file), Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.file-*, logs-m365_defender.event-*
+| WHERE @timestamp >= ?_tstart AND @timestamp <= ?_tend
+  AND event.category == "file"
+  AND event.action != "deletion"
+  AND TO_LOWER(process.name) == "w3wp.exe"
+  // AND host.name == "<HOSTNAME>"   // EDIT: uncomment to pin to the alerting host
+| EVAL fname = TO_LOWER(file.name)
+| WHERE fname RLIKE """.*\.(aspx|ashx|asmx|asp|cshtml|config|dll|exe|ps1|bat|cmd|vbs|js)"""
+| KEEP @timestamp, data_stream.dataset, host.name, event.action, file.path, file.name,
+       process.command_line, user.name
+| SORT @timestamp ASC

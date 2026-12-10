@@ -1,0 +1,13 @@
+// ViewState verification failures (ASP.NET event 1316)
+// Failed ViewState forgeries log event 1316 (event code 4009). Successful forgeries log nothing; look for
+// their results in the w3wp child, web shell and egress queries. Expect a spike after you rotate machineKeys.
+// Data sources: System integration (Windows Application log)
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-system.application-*
+| WHERE @timestamp >= TO_DATETIME("2026-12-01T00:00:00Z")
+  AND event.code == "1316"
+  AND TO_LOWER(message) LIKE "*viewstate*"
+| STATS failures = COUNT(*), first = MIN(@timestamp), last = MAX(@timestamp)
+  BY host.name, hour = BUCKET(@timestamp, 1 hour)
+| SORT failures DESC

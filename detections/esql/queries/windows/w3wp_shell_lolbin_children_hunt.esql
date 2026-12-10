@@ -1,0 +1,25 @@
+// Shell and LOLBin children of any IIS app pool
+// Weekly hunt across every app pool, rarest first. Add known-good pool + command line pairs to the WHERE NOT line.
+// Data sources: Elastic Defend, Defender XDR
+// Lines marked // EDIT need your values. Time params ?_tstart / ?_tend follow the Kibana time picker.
+
+FROM logs-endpoint.events.process-*, logs-m365_defender.event-*
+| WHERE @timestamp >= NOW() - 7 days
+  AND event.category == "process"
+  AND (event.type == "start" OR data_stream.dataset == "m365_defender.event")
+  AND TO_LOWER(process.parent.name) == "w3wp.exe"
+| EVAL child = TO_LOWER(process.name)
+| WHERE child IN ("cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "net.exe", "net1.exe",
+                  "nltest.exe", "certutil.exe", "rundll32.exe", "regsvr32.exe", "mshta.exe",
+                  "cscript.exe", "wscript.exe", "bitsadmin.exe", "curl.exe", "tasklist.exe",
+                  "systeminfo.exe", "ipconfig.exe", "quser.exe", "reg.exe", "sc.exe", "schtasks.exe",
+                  "hostname.exe", "netstat.exe", "route.exe", "arp.exe", "findstr.exe", "netsh.exe")
+| GROK process.parent.command_line "-ap \"%{DATA:app_pool}\""
+// | WHERE NOT (app_pool == "<POOL>" AND process.command_line == "<KNOWN GOOD>")   // EDIT: exceptions
+| STATS executions = COUNT(*),
+        hosts      = COUNT_DISTINCT(host.name),
+        sensors    = VALUES(data_stream.dataset),
+        first_seen = MIN(@timestamp),
+        last_seen  = MAX(@timestamp)
+  BY app_pool, child, process.command_line
+| SORT executions ASC, last_seen DESC
